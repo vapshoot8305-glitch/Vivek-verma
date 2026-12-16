@@ -6,6 +6,8 @@ import harcoLogo from '../assets/images/harco_logo_1797400672199.jpg';
 import { auth, db } from '../lib/firebase';
 import { 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider, 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword,
@@ -47,6 +49,42 @@ export default function Auth({ onLogin }: AuthProps) {
   
   // Error State
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
+
+  React.useEffect(() => {
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          onLogin();
+        }
+      })
+      .catch((error: any) => {
+        if (error?.code) {
+          setErrors({ general: mapGoogleAuthError(error) });
+        }
+      });
+  }, []);
+
+  const mapGoogleAuthError = (error: any) => {
+    const code = error?.code || '';
+    switch (code) {
+      case 'auth/unauthorized-domain':
+        return `Domain "${window.location.hostname}" is not authorized in Firebase Console → Authentication → Authorized domains.`;
+      case 'auth/operation-not-allowed':
+        return 'Google Sign-In is disabled in Firebase Console → Authentication → Sign-in method.';
+      case 'auth/popup-closed-by-user':
+        return 'Sign-in popup was closed before completing. Please try again.';
+      case 'auth/cancelled-popup-request':
+        return 'Previous sign-in request was cancelled. Please try again.';
+      case 'auth/popup-blocked':
+        return 'Popup was blocked by browser. Please allow popups or try again.';
+      case 'auth/account-exists-with-different-credential':
+        return 'Account already exists with email/password. Please login with your password.';
+      case 'auth/network-request-failed':
+        return 'Network error during Google sign-in. Check your internet connection.';
+      default:
+        return `Google login failed${code ? ` (${code})` : ''}.`;
+    }
+  };
 
   const validatePhone = (p: string) => {
     return p.length === 10 && /^\d+$/.test(p);
@@ -203,11 +241,27 @@ export default function Auth({ onLogin }: AuthProps) {
     setErrors({});
     try {
       const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
       onLogin();
-    } catch (error) {
-      console.error('Login failed:', error);
-      setErrors({ general: 'Google login failed.' });
+    } catch (error: any) {
+      console.error('Google Login failed:', error?.code, error?.message, error);
+      const code = error?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr: any) {
+          setErrors({ general: mapGoogleAuthError(redirectErr) });
+        }
+      } else {
+        setErrors({ general: mapGoogleAuthError(error) });
+      }
     } finally {
       setLoading(false);
     }
